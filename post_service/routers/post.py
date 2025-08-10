@@ -1,16 +1,21 @@
-from fastapi import status, Depends, APIRouter, Query
+from fastapi import Depends, APIRouter, Query, status
 from common import schemas, models
-from user_service.routers import oauth2
 from sqlalchemy.orm import Session
 from common.database import get_db
-from typing import List, Optional,Union
+from typing import List, Optional, Union
+import os
 from datetime import datetime
 from common.db_utils import handle_post_operation
-from fastapi.responses import JSONResponse
+from .dependencies import verify_user_token_strict, verify_user_token_optional
 
 print("DEBUG - get_db type in post.py:", type(get_db))
 
 router = APIRouter(prefix="/posts", tags=['Posts'])
+
+
+@router.get("/")
+def read_root():
+    return {"pod_name": os.environ.get("HOSTNAME")}
 
 
 @router.get("/{id}", response_model=schemas.Post)
@@ -19,12 +24,12 @@ def get_post(id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/", response_model=List[Union[schemas.Post, schemas.PostPublic]])
-def get_posts(
+async def get_posts(
         db: Session = Depends(get_db),
-        title: Optional[str] = Query(None, description="Filter by title (substring match)"),
-        published: Optional[bool] = Query(None, description="Filter by published status"),
-        created_after: Optional[datetime] = Query(None, description="Filter by creation date after"),
-        current_user: Optional[schemas.UserOut] = Depends(oauth2.try_get_current_user)
+        title: Optional[str] = Query(None),
+        published: Optional[bool] = Query(None),
+        created_after: Optional[datetime] = Query(None),
+        current_user: Optional[dict] = Depends(verify_user_token_optional),  # ✅ token from user_service
 ):
     query = db.query(models.Post)
 
@@ -43,9 +48,21 @@ def get_posts(
         return [schemas.PostPublic.model_validate(p) for p in posts]
 
 
-@router.post("/", status_code=status.HTTP_201_CREATED, response_model=schemas.Post)
-def create_post(post: schemas.PostCreate, db: Session = Depends(get_db), current_user=Depends(oauth2.get_current_user)):
-    return handle_post_operation("create", db=db, payload=post)
+@router.post("/", response_model=schemas.Post)
+async def create_post(
+        post: schemas.PostCreate,
+        db: Session = Depends(get_db),
+        user=Depends(verify_user_token_strict)
+):
+    new_post = models.Post(
+        title=post.title,
+        content=post.content,
+        published=post.published
+    )
+    db.add(new_post)
+    db.commit()
+    db.refresh(new_post)
+    return new_post  # ✅ return saved instance, not raw input
 
 
 @router.put("/{id}", response_model=schemas.Post)

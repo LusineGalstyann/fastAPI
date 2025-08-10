@@ -9,3 +9,5 @@ email_validator==2.2.0
 pydantic==2.11.5
 python-multipart
 pydantic[email]
+httpx
+bcrypt==3.2.2
